@@ -1502,6 +1502,43 @@ select_server_ip() {
 format_external_endpoint() { local ip="$1" port="$2"; if [[ "$ip" == *:* ]]; then printf '[%s]:%s\n' "$ip" "$port"; else printf '%s:%s\n' "$ip" "$port"; fi; }
 format_bind_address() { local ip="$1"; if [[ "$ip" == *:* ]]; then printf '[%s]\n' "$ip"; else printf '%s\n' "$ip"; fi; }
 
+
+# Fresh Smartnodes have no historical blocks; configure pruning before first startup.
+# Existing nodes must use configure_smartnode_pruning() with its migration safeguards.
+prompt_new_smartnode_pruning() {
+    local user="$1" amount minimum binary version
+    NEW_NODE_PRUNE_TARGET=""
+    if ! prompt_yes_no "Enable blockchain pruning for new Smartnode $user?" "N"; then
+        info "Pruning disabled for $user (archival node)."
+        return 0
+    fi
+    binary="$(readlink -f -- "$CURRENT_LINK/$DAEMON" 2>/dev/null)" || binary=""
+    if [[ -z "$binary" || ! -x "$binary" ]] ||
+       ! version="$(node_core_version "$binary")" || [[ "$version" != 4.0.1.6 ]]; then
+        warn "Pruning requires a verified Yerbas Core 4.0.1.6 binary; leaving $user archival."
+        return 0
+    fi
+    if ! minimum="$(core_prune_minimum_mib "$binary")" || [[ ! "$minimum" =~ ^[1-9][0-9]{0,7}$ ]]; then
+        warn "Cannot verify the Core pruning minimum; leaving $user archival."
+        return 0
+    fi
+    info "Pruning targets block/undo files only. Indexes, chainstate, and EvoDB remain."
+    while true; do
+        if ! read -r -p "Pruning target for $user in MiB [256] (q cancels): " amount; then
+            info "No pruning target selected; leaving $user archival."
+            return 0
+        fi
+        case "$amount" in q|Q) info "Pruning cancelled for $user."; return 0 ;; esac
+        amount="${amount:-256}"
+        if [[ "$amount" =~ ^[1-9][0-9]{0,7}$ ]] && (( 10#$amount >= 10#$minimum )); then
+            NEW_NODE_PRUNE_TARGET="$amount"
+            info "Selected txindex=0 and prune=$amount for $user."
+            return 0
+        fi
+        warn "Invalid target. Installed Core requires at least $minimum MiB."
+    done
+}
+
 configure_user_node() {
     local user="$1" home data p2p rpc ip endpoint bls rpcuser rpcpass v ch preview
     home="$(getent passwd "$user" | cut -d: -f6)"; data="$home/$CONF_DIR_NAME"
@@ -1533,6 +1570,7 @@ configure_user_node() {
         if (( ${#bls} < 8 )); then echo "BLS private key is too short."; continue; fi
         break
     done
+    prompt_new_smartnode_pruning "$user"
     rpcuser="yerbas_${user}"; rpcpass="$(openssl rand -hex 32)"
     umask 077
     cat >"$data/$CONF_FILE" <<EOF_CONF
@@ -1547,6 +1585,9 @@ port=$p2p
 EOF_CONF
     if [[ -n "$ip" ]]; then endpoint="$(format_external_endpoint "$ip" "$p2p")"; echo "bind=$(format_bind_address "$ip")" >>"$data/$CONF_FILE"; echo "externalip=$endpoint" >>"$data/$CONF_FILE"; fi
     if [[ -n "$bls" ]]; then echo "smartnodeblsprivkey=$bls" >>"$data/$CONF_FILE"; fi
+    if [[ -n "${NEW_NODE_PRUNE_TARGET:-}" ]]; then
+        printf 'txindex=0\nprune=%s\n' "$NEW_NODE_PRUNE_TARGET" >> "$data/$CONF_FILE"
+    fi
     chown "$user:$user" "$data/$CONF_FILE"; chmod 0600 "$data/$CONF_FILE"
     if (( USE_POWCACHE == 1 )); then
         if [[ ! -s "$CACHE_DIR/powcache.dat" ]]; then [[ -n "$POWCACHE_URL" ]] || die "Latest bootstrap release has no powcache.dat."; curl -fL --retry 3 "$POWCACHE_URL" -o "$CACHE_DIR/powcache.dat"; fi
@@ -1876,6 +1917,10 @@ main() {
             info "Existing Smartnodes were left running; only newly added Smartnodes were started and checked."
         elif (( RELEASE_CHANGED == 1 )); then
             info "Existing Smartnodes completed the rolling release restart."
+            if prompt_yes_no "Would you like to enable or adjust pruning for an updated Smartnode?" "N"; then
+                warn "Changing pruning on an existing node requires a verified Core binary and explicit migration authorization."
+                configure_smartnode_pruning
+            fi
         else
             info "No Smartnode service restarts were required."
         fi

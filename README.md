@@ -133,6 +133,14 @@ GitHub may continue to list `v4.0.1.4` as the latest stable release while a serv
 
 Select **10) Select staged Core release for one Smartnode** to assign one existing Smartnode to a compatible executable already installed under `/opt/yerbas/releases`. The installer verifies the current instance executable and staged release, refuses downgrades, and requires an exact `SWITCH USERNAME` confirmation before stopping only the selected service. It writes a per-instance systemd override and leaves the selected node **stopped** for inspection and manual startup. It does not alter the shared `/opt/yerbas/current` symlink or other Smartnodes. An existing `override.conf` (such as a hand-configured test instance) will **not** be overwritten. This menu does not download or authenticate a new release artifact: verify the origin and integrity of staged binaries separately. Inspect `systemctl cat yerbasd@USERNAME.service` before starting the node.
 
+### Pruning prompts during Smartnode setup and updates
+
+New Smartnodes now prompt **Enable blockchain pruning? [y/N]** before their first startup. When enabled, the editable target defaults to **256 MiB**, and the selected node's `yerbas.conf` receives `txindex=0` and `prune=TARGET`. The installer checks the staged Core binary and its minimum before writing the settings. Declining leaves the new node archival.
+
+After a managed wallet update and successful rolling restarts, the installer offers to configure pruning on one existing Smartnode. That uses the existing guarded per-node migration flow: explicit `MIGRATE USERNAME` or `RESIZE USERNAME` authorization, permission to stop only the selected node, a private config backup, and **no automatic restart**. Back up historical data externally before migrating an existing archival node. Menu option 8 remains available for later adjustments.
+
+The configuration directive is `prune=256` (or a chosen supported target), **not** `pruneblockchain=256`—the latter is an RPC command.
+
 ## Experimental blockchain pruning and 4.0.1.4 migration
 
 The installer offers **8) Configure blockchain pruning** for one selected Smartnode and displays its existing `prune` setting. This option can **enable pruning or edit an existing pruning target**. For an existing pruned node, type `RESIZE USERNAME` to authorize the change; for a previously archival node, type `MIGRATE USERNAME`. The previous configuration is backed up, and only the selected node may be stopped with confirmation. The **selected Smartnode's effective Core executable** must report **4.0.1.6**; the shared `/opt/yerbas/current` release may remain 4.0.1.4 when a per-node systemd override selects a newer daemon. This menu does **not** install or switch wallet binaries.
