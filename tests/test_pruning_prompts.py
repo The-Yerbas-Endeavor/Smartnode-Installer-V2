@@ -12,8 +12,8 @@ class NewNodePruningPromptTests(unittest.TestCase):
 source {str(INSTALLER)!r}
 CURRENT_LINK=/does-not-matter
 DAEMON=yerbasd
-info() { :; }
-warn() { :; }
+info() {{ :; }}
+warn() {{ :; }}
 prompt_yes_no() {{
     local answer
     IFS= read -r answer || return 1
