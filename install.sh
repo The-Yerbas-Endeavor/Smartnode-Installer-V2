@@ -1752,12 +1752,13 @@ start_nodes() { local user failed=0; for user in "$@"; do [[ -n "$user" ]] || co
 # Never remove or replace administrator systemd overrides automatically.
 verify_shared_release_service_paths() {
     local user unit output path blocked=0
+    local exec_regex='path=([^;[:space:]}]+)'
     for user in "$@"; do
         [[ -n "$user" ]] || continue
         unit="yerbasd@$user.service"
         output="$(systemctl show "$unit" -p ExecStart --value 2>/dev/null)" || output=""
         path=""
-        if [[ "$output" =~ path=([^;[:space:]}]+) ]]; then
+        if [[ "$output" =~ $exec_regex ]]; then
             path="${BASH_REMATCH[1]}"
         fi
         if [[ "$path" != "/opt/yerbas/current/yerbasd" ]]; then
