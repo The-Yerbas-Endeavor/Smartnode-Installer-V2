@@ -51,10 +51,10 @@ class StartupGateTests(unittest.TestCase):
     def test_standalone_installer_embeds_identical_gate(self):
         # Running a downloaded install.sh without its bin/ siblings must not
         # cause missing-startup-gate errors on existing installations.
-        marker = "cat >/usr/local/sbin/yerbas-start-gate <<'YERBAS_START_GATE_SCRIPT'\\n"
+        marker = "cat >/usr/local/sbin/yerbas-start-gate <<'YERBAS_START_GATE_SCRIPT'\n"
         self.assertIn(marker, INSTALLER)
         embedded = INSTALLER.split(marker, 1)[1].split(
-            "\\nYERBAS_START_GATE_SCRIPT\\n", 1)[0] + "\\n"
+            "\nYERBAS_START_GATE_SCRIPT\n", 1)[0] + "\n"
         self.assertEqual(embedded, GATE.read_text())
         self.assertNotIn('die "Missing required Yerbas startup gate script."', INSTALLER)
         with tempfile.TemporaryDirectory() as td:
