@@ -48,6 +48,12 @@ printf 'RESULT=%s\\n' "$NEW_NODE_PRUNE_TARGET"
     def test_4018_can_enable_pruning(self):
         self.run_case("y\n512\n", version="4.0.1.8", expect="512")
 
+    def test_core_4017_enables_default_pruning(self):
+        self.run_case("y\\n\\n", version="4.0.1.7", expect="256")
+
+    def test_core_4018_enables_default_pruning(self):
+        self.run_case("y\\n\\n", version="4.0.1.8", expect="256")
+
     def test_older_core_does_not_enable_pruning(self):
         self.run_case("y\n", version="4.0.1.4")
 
