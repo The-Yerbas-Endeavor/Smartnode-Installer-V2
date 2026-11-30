@@ -901,7 +901,7 @@ core_prune_minimum_mib() {
 configure_smartnode_pruning() {
     local choice user home data conf amount active tmp backup current i has_history=0 confirmation core_min core_bin core_ver
     echo "Blockchain pruning — experimental, per Smartnode"
-    echo "Only the selected node may be stopped with confirmation; no node restarts automatically."
+    echo "Only the selected node may be stopped with confirmation; it restarts after the change if previously running."
     if (( ${#EXISTING_USERS[@]} == 0 )); then info "No Smartnodes found."; return 0; fi
     for i in "${!EXISTING_USERS[@]}"; do
         user="${EXISTING_USERS[i]}"
@@ -977,7 +977,7 @@ configure_smartnode_pruning() {
     # made; do not interrupt other Smartnodes or restart this node implicitly.
     if [[ "$(systemctl is-active "yerbasd@$user" 2>/dev/null || true)" == active ]]; then
         warn "$user is running. Only this Smartnode will be stopped; other Smartnodes stay online."
-        if ! prompt_yes_no "Stop $user now to configure pruning? It will remain stopped afterward." "N"; then
+        if ! prompt_yes_no "Stop $user to configure pruning, then automatically start it again?" "N"; then
             info "Cancelled. No service or configuration changed."
             return 0
         fi
@@ -1009,7 +1009,18 @@ configure_smartnode_pruning() {
     chmod 0600 "$tmp"
     mv -f -- "$tmp" "$conf"
     info "Configured txindex=0 and prune=$amount for $user. Backup: $backup."
-    info "Node remains stopped. Start it manually with: systemctl start yerbasd@$user"
+    if [[ "$active" == active ]]; then
+        info "Starting $user automatically (only this Smartnode)."
+        if ! systemctl start "yerbasd@$user"; then
+            warn "START FAILED for $user. Configuration saved but service remains stopped."
+            warn "Inspect: journalctl -u yerbasd@$user.service -n 100 --no-pager"
+            return 1
+        fi
+        info "Start command completed for $user; Core may still be loading or verifying pruning evidence."
+        info "Do not stop/restart $user or delete block files while evidence verification runs."
+    else
+        info "$user was already stopped; leaving it stopped. Start manually with: systemctl start yerbasd@$user"
+    fi
     info "At first startup, Core MUST finish verified historical evidence migration before pruning; do not interrupt or delete block files."
 }
 

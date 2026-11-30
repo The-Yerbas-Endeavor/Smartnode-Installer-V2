@@ -98,7 +98,7 @@ grep -qx 'txindex=0' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 ! grep -qx 'txindex=1' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
 ''')
-        self.assertIn('Node remains stopped', result.stdout)
+        self.assertIn('was already stopped; leaving it stopped', result.stdout)
 
     def test_running_node_declined_stop_preserves_service_and_config(self):
         result = self.run_case(r'''
@@ -126,16 +126,36 @@ systemctl() {
     return 0
   fi
   if [[ "$1" == stop && "$2" == "yerbasd@alice" ]]; then touch "$TEST_DIR/alice-stopped"; return 0; fi
+  if [[ "$1" == start && "$2" == "yerbasd@alice" ]]; then touch "$TEST_DIR/alice-started"; return 0; fi
   return 1
 }
 prompt_yes_no() { return 0; }
 configure_smartnode_pruning <<< "$(printf '1\n256')"
 test -f "$TEST_DIR/alice-stopped"
+test -f "$TEST_DIR/alice-started"
 grep -qx 'txindex=0' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 grep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
 ''')
-        self.assertIn('Start it manually', result.stdout)
+        self.assertIn('Start command completed for alice', result.stdout)
+
+    def test_failed_auto_start_is_reported(self):
+        result = self.run_case(r'''
+systemctl() {
+  if [[ "$1" == is-active ]]; then
+    if [[ ! -f "$TEST_DIR/stopped" ]]; then echo active; else echo inactive; fi
+    return 0
+  fi
+  if [[ "$1" == stop ]]; then touch "$TEST_DIR/stopped"; return 0; fi
+  if [[ "$1" == start ]]; then return 1; fi
+  return 1
+}
+prompt_yes_no() { return 0; }
+configure_smartnode_pruning <<< "$(printf '1\n256')" || true
+grep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
+''')
+        self.assertIn("START FAILED for alice", result.stdout)
 
     def test_supported_commit_suffix_can_configure_pruning(self):
         result = self.run_case(r'''
@@ -157,7 +177,7 @@ grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
 test "$(stat -c %a "$TEST_DIR/alice/.yerbascore/yerbas.conf")" == 600
 ls "$TEST_DIR/alice/.yerbascore/yerbas.conf.prune-backup."* >/dev/null
 ''')
-        self.assertIn('Node remains stopped', result.stdout)
+        self.assertIn('was already stopped; leaving it stopped', result.stdout)
 
 
     def test_minimum_prune_target_256_is_accepted(self):
