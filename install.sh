@@ -29,7 +29,7 @@ GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'; CYAN='\033[0;36m'; RE
 YG="$GREEN"; CN="$RESET"
 ARCH=""; UBUNTU_VERSION=""; RELEASE_TAG=""; WALLET_URL=""; BOOTSTRAP_URL=""; BOOTSTRAP_SIZE=0; POWCACHE_URL=""
 USE_BOOTSTRAP=0; USE_POWCACHE=0
-EXISTING_INSTALL=0; ADDITIONAL_USERS=1; RELEASE_CHANGED=0; RUN_NETWORK_UPDATE=0; RUN_WALLET_UPDATE=0; INSTALLED_RELEASE=""
+EXISTING_INSTALL=0; ADDITIONAL_USERS=1; RELEASE_CHANGED=0; RUN_NETWORK_UPDATE=0; RUN_WALLET_UPDATE=0; RUN_STARTUP_UPDATE=0; INSTALLED_RELEASE=""
 CREATED_USERS=()
 CONFIGURED_USERS=()
 EXISTING_USERS=()
@@ -1109,6 +1109,7 @@ maintenance_menu() {
     ADDITIONAL_USERS=0
     RUN_WALLET_UPDATE=0
     RUN_NETWORK_UPDATE=0
+    RUN_STARTUP_UPDATE=0
     echo
     echo "=================================================="
     echo "             Existing Installation"
@@ -1132,6 +1133,7 @@ maintenance_menu() {
     echo "  8) Configure blockchain pruning (experimental)"
     echo "  9) Exit (no changes)"
     echo "  10) Select staged Core release for one Smartnode"
+    echo "  11) Install staggered reboot startup (no node restart)"
     while true; do
         read -r -p "Selection [9]: " choice
         choice="${choice:-9}"
@@ -1157,7 +1159,8 @@ maintenance_menu() {
             8) configure_smartnode_pruning ;;
             9) info "No maintenance changes selected."; break ;;
             10) configure_smartnode_core_release ;;
-            *) echo "Enter 1 through 10." ;;
+            11) RUN_STARTUP_UPDATE=1; break ;;
+            *) echo "Enter 1 through 11." ;;
         esac
     done
 }
@@ -1389,6 +1392,25 @@ BOOT_STATUS_MOTD
 }
 
 install_service_template() {
+    # Install the shared startup gate; template replacement does not restart
+    # running instances. It takes effect on each instance's next start.
+    if [[ -f "$SCRIPT_DIR/bin/yerbas-start-gate" ]]; then
+        install -m 0755 "$SCRIPT_DIR/bin/yerbas-start-gate" /usr/local/sbin/yerbas-start-gate
+    else
+        die "Missing required Yerbas startup gate script."
+    fi
+    install -d -m 0755 /etc/default
+    if [[ ! -e /etc/default/yerbas-startup ]]; then
+        cat >/etc/default/yerbas-startup <<'STARTUP_DEFAULTS'
+# Minimum seconds between Smartnode daemon launches.
+YERBAS_START_INTERVAL_SEC=90
+# Delay additional startup while physical available RAM is below this MiB.
+YERBAS_START_MIN_AVAILABLE_MIB=128
+# Maximum seconds of additional low-memory delay per Smartnode.
+YERBAS_START_MEMORY_WAIT_SEC=180
+STARTUP_DEFAULTS
+        chmod 0644 /etc/default/yerbas-startup
+    fi
     if [[ -f "$SCRIPT_DIR/systemd/yerbasd@.service" ]]; then install -m 0644 "$SCRIPT_DIR/systemd/yerbasd@.service" "$SERVICE_TEMPLATE"; else
         cat >"$SERVICE_TEMPLATE" <<'SERVICE'
 [Unit]
@@ -1400,11 +1422,13 @@ Type=forking
 User=%i
 Group=%i
 WorkingDirectory=/opt/yerbas/current
+EnvironmentFile=-/etc/default/yerbas-startup
+ExecStartPre=+/usr/local/sbin/yerbas-start-gate %i
 ExecStart=/opt/yerbas/current/yerbasd -daemon -datadir=/home/%i/.yerbascore
 ExecStop=/opt/yerbas/current/yerbas-cli -datadir=/home/%i/.yerbascore stop
 Restart=on-failure
 RestartSec=10
-TimeoutStartSec=180
+TimeoutStartSec=1500
 TimeoutStopSec=180
 LimitNOFILE=65536
 PrivateTmp=true
@@ -1873,6 +1897,11 @@ main() {
     fi
 
     if (( EXISTING_INSTALL == 1 && ADDITIONAL_USERS == 0 && RUN_WALLET_UPDATE == 0 )); then
+        if (( RUN_STARTUP_UPDATE == 1 )); then
+            install_service_template
+            info "Staggered startup installed for next service start/reboot; running nodes were not restarted."
+            return 0
+        fi
         if (( RUN_NETWORK_UPDATE == 1 )); then info "Network maintenance completed. Existing Smartnode services were left running."; else info "No maintenance changes selected. Existing Smartnode services were left running."; fi
         return 0
     fi

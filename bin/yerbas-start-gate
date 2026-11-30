@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Serialize Smartnode startup admission across all yerbasd@ instances.
+# This gate never stops or modifies a daemon or its blockchain data.
+set -Eeuo pipefail
+
+node="${1:-unknown}"
+state_dir="${YERBAS_START_STATE_DIR:-/run/yerbas-startup}"
+interval="${YERBAS_START_INTERVAL_SEC:-90}"
+minimum="${YERBAS_START_MIN_AVAILABLE_MIB:-128}"
+max_wait="${YERBAS_START_MEMORY_WAIT_SEC:-180}"
+
+valid_number() { [[ "$1" =~ ^(0|[1-9][0-9]{0,5})$ ]]; }
+for value in "$interval" "$minimum" "$max_wait"; do
+    valid_number "$value" || { echo "Invalid Yerbas startup gate setting" >&2; exit 1; }
+done
+[[ "$state_dir" == /* ]] || { echo "Startup state directory must be absolute" >&2; exit 1; }
+
+mkdir -p -- "$state_dir"
+exec 9>"$state_dir/lock"
+# This lock is shared by all Smartnode service instances, including restarts.
+flock -x -w 1200 9 || { echo "Timed out waiting for Yerbas startup gate: $node" >&2; exit 1; }
+
+now="$(date +%s)"
+last=0
+if [[ -r "$state_dir/last-admitted" ]]; then
+    read -r last < "$state_dir/last-admitted" || last=0
+    [[ "$last" =~ ^[0-9]{1,12}$ ]] || last=0
+fi
+# Ignore clock changes/backwards jumps and an implausible future timestamp.
+if (( last > 0 && now >= last && now-last < interval )); then
+    remaining=$((interval - (now-last)))
+    echo "Yerbas startup: holding $node for ${remaining}s to stagger daemon launches"
+    sleep "$remaining"
+fi
+
+# Keep a bounded pause when the kernel reports low available physical RAM.
+# Do not block all nodes indefinitely: the operator may provision additional swap.
+waited=0
+while (( minimum > 0 && waited < max_wait )); do
+    available="$(awk '/^MemAvailable:/ {print int($2/1024); exit}' /proc/meminfo)"
+    [[ "$available" =~ ^[0-9]+$ ]] || break
+    (( available >= minimum )) && break
+    delay=10
+    (( max_wait-waited < delay )) && delay=$((max_wait-waited))
+    echo "Yerbas startup: available RAM ${available}MiB below ${minimum}MiB; delaying $node for ${delay}s"
+    sleep "$delay"
+    waited=$((waited+delay))
+done
+if (( waited >= max_wait && minimum > 0 )); then
+    echo "Yerbas startup: RAM wait limit reached for $node; continuing with caution" >&2
+fi
+
+date +%s > "$state_dir/last-admitted"
+echo "Yerbas startup: admitted $node, minimum spacing ${interval}s"
