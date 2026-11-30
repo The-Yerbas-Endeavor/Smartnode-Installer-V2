@@ -886,6 +886,13 @@ node_core_version() {
     printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
+# Require an unambiguous, verified four-part Core version no older than 4.0.1.6.
+core_supports_pruning() {
+    local version="$1"
+    [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$ ]] || return 1
+    [[ "$(printf '%s\n' 4.0.1.6 "$version" | LC_ALL=C sort -V | head -n1)" == 4.0.1.6 ]]
+}
+
 # Read the minimum from the selected daemon, not a possibly older shared release.
 core_prune_minimum_mib() {
     local binary="$1" help_text
@@ -926,8 +933,8 @@ configure_smartnode_pruning() {
         warn "Cannot verify $user service's Core binary; refusing to configure pruning."
         return 0
     fi
-    if [[ "$core_ver" != "4.0.1.6" ]]; then
-        warn "$user runs Core $core_ver; pruning migration requires a verified 4.0.1.6 build."
+    if ! core_supports_pruning "$core_ver"; then
+        warn "$user runs Core $core_ver; pruning migration requires verified Core 4.0.1.6 or newer."
         return 0
     fi
     current="$(sed -n 's/^[[:space:]]*prune[[:space:]]*=[[:space:]]*//p' "$conf" | tail -n1)"
@@ -1619,8 +1626,8 @@ prompt_new_smartnode_pruning() {
     fi
     binary="$(readlink -f -- "$CURRENT_LINK/$DAEMON" 2>/dev/null)" || binary=""
     if [[ -z "$binary" || ! -x "$binary" ]] ||
-       ! version="$(node_core_version "$binary")" || [[ "$version" != 4.0.1.6 ]]; then
-        warn "Pruning requires a verified Yerbas Core 4.0.1.6 binary; leaving $user archival."
+       ! version="$(node_core_version "$binary")" || ! core_supports_pruning "$version"; then
+        warn "Pruning requires verified Yerbas Core 4.0.1.6 or newer; leaving $user archival."
         return 0
     fi
     if ! minimum="$(core_prune_minimum_mib "$binary")" || [[ ! "$minimum" =~ ^[1-9][0-9]{0,7}$ ]]; then
