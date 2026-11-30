@@ -201,6 +201,18 @@ ls "$TEST_DIR/alice/.yerbascore/yerbas.conf.prune-backup."* >/dev/null
         self.assertIn('was already stopped; leaving it stopped', result.stdout)
 
 
+    def test_configure_pruning_removes_only_old_experimental_heading(self):
+        result = self.run_case(r'''
+printf '%s\n' '# Experimental Yerbas Core 4.0.1.6 pruning' '# Keep this important comment' >> "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+prompt_yes_no() { return 0; }
+configure_smartnode_pruning <<< "$(printf '1\n256')"
+! grep -Fq '# Experimental Yerbas Core 4.0.1.6 pruning' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+grep -Fxq '# Keep this important comment' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+grep -Fxq 'txindex=0' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+grep -Fxq 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+''')
+        self.assertIn('Configured txindex=0 and prune=256', result.stdout)
+
     def test_minimum_prune_target_256_is_accepted(self):
         result = self.run_case(r'''
 prompt_yes_no() { return 0; }
