@@ -42,6 +42,12 @@ printf 'RESULT=%s\\n' "$NEW_NODE_PRUNE_TARGET"
     def test_below_core_minimum_reprompts(self):
         self.run_case("y\n256\n1024\n", minimum="945", expect="1024")
 
+    def test_4017_can_enable_default_pruning(self):
+        self.run_case("y\\n\\n", version="4.0.1.7", expect="256")
+
+    def test_4018_can_enable_pruning(self):
+        self.run_case("y\\n512\\n", version="4.0.1.8", expect="512")
+
     def test_older_core_does_not_enable_pruning(self):
         self.run_case("y\n", version="4.0.1.4")
 
