@@ -91,7 +91,7 @@ YERBAS_START_MIN_AVAILABLE_MIB=128
 YERBAS_START_MEMORY_WAIT_SEC=180
 ```
 
-The installer automatically deploys this startup protection on existing servers
+Standalone `install.sh` downloads also include an embedded copy of the startup gate, so the auto-install works whether using the complete repository checkout or running the script by itself.\n\nThe installer automatically deploys this startup protection on existing servers
 when rerun, including when the operator selects Exit without making wallet or
 Smartnode changes. It refreshes the systemd template and reloads systemd without
 restarting any running Smartnode. No separate menu option is required.
