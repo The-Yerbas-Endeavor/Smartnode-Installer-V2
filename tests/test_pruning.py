@@ -151,7 +151,7 @@ systemctl() {
   return 1
 }
 prompt_yes_no() { return 0; }
-configure_smartnode_pruning <<< "$(printf '1\\n256')" || true
+configure_smartnode_pruning <<< "$(printf '1\n256')" || true
 grep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
 ''')
