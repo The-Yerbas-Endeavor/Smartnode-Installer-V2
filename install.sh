@@ -890,7 +890,7 @@ node_core_version() {
 # Compare parsed four-part versions numerically instead of requiring an exact
 # version so subsequent maintenance releases remain supported.
 core_supports_pruning() {
-    local version="$1" major minor patch build extra
+    local version="$1" major minor patch build
     [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
     major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}"
     patch="${BASH_REMATCH[3]}" build="${BASH_REMATCH[4]}"
