@@ -93,6 +93,17 @@ class StatusTests(unittest.TestCase):
                 self.assertIn("Pruning: unavailable (configured: 256 MiB target; RPC unavailable)", out)
                 self.assertIn("Configured prune target (global): 256 MiB", out)
 
+    def test_evidence_progress_is_recognized_safely(self):
+        out = self.run_bash("""pruning_evidence_status 'error code: -28
+error message:
+Verifying pruning evidence: 120000/1172813'""")
+        self.assertIn("Pruning evidence: verifying 120000/1172813 (10.2%)", out)
+        self.assertIn("WARNING: Do not stop/restart", out)
+
+    def test_unrelated_rpc_error_is_not_evidence(self):
+        out = self.run_bash("""pruning_evidence_status 'Error: Loading block index' || true""")
+        self.assertNotIn("WARNING: Do not stop/restart", out)
+
     def test_invalid_field_types_are_unavailable(self):
         out = self.blockchain_status('{"blocks":"wrong","pruned":true,"pruneheight":-1}')
         self.assertIn("Block height: unavailable", out)

@@ -481,6 +481,21 @@ network_provisioning() {
     return 0
 }
 
+# Show only strictly matched Core pruning-evidence warmup progress.
+pruning_evidence_status() {
+    local progress current total percent
+    progress="$(printf '%s\n' "$1" | grep -Eom1 'Verifying pruning evidence: [0-9]+/[0-9]+' || true)"
+    [[ -n "$progress" ]] || return 1
+    current="${progress#Verifying pruning evidence: }"
+    total="${current#*/}"
+    current="${current%%/*}"
+    [[ "$current" =~ ^[0-9]+$ && "$total" =~ ^[0-9]+$ ]] || return 1
+    (( total > 0 )) || return 1
+    percent="$(awk -v a="$current" -v b="$total" 'BEGIN {printf "%.1f", 100*a/b}')"
+    printf '  Pruning evidence: verifying %s/%s (%s%%)\n' "$current" "$total" "$percent"
+    echo '  WARNING: Do not stop/restart this Smartnode or delete block files during evidence verification.'
+}
+
 display_smartnode_statuses() {
     local user home service enabled rpc_output state configured_prune configured_label
     local -a users=("${@}")
@@ -545,7 +560,7 @@ display_smartnode_statuses() {
 
         # A single RPC supplies a consistent snapshot. `pruned` is Core's
         # pruning MODE, not proof that files have already been deleted.
-        if rpc_output="$(timeout 12 sudo -n -u "$user" "$CLI" -datadir="$home/$CONF_DIR_NAME" getblockchaininfo 2>/dev/null)" &&
+        if rpc_output="$(timeout 12 sudo -n -u "$user" "$CLI" -datadir="$home/$CONF_DIR_NAME" getblockchaininfo 2>&1)" &&
             jq -e 'type == "object"' >/dev/null 2>&1 <<<"$rpc_output"; then
             jq -r --arg configured "$configured_label" '
                 def height: if type == "number" and . >= 0 and floor == . then tostring else "unavailable" end;
@@ -559,6 +574,7 @@ display_smartnode_statuses() {
             echo "  Block height: unavailable"
             printf '  Pruning: unavailable (configured: %s; RPC unavailable)\n' "$configured_label"
             echo "  Blockchain: RPC unavailable or invalid response"
+            if [[ "$service" == active ]]; then pruning_evidence_status "$rpc_output" || true; fi
         fi
     done
     echo
@@ -1829,7 +1845,22 @@ configured_prune() {
 status_rpc() {
     local user="$1" home="$2"
     shift 2
-    timeout 8 sudo -n -u "$user" "$CLI" -datadir="$home/$CONF_DIR_NAME" "$@" 2>/dev/null
+    timeout 8 sudo -n -u "$user" "$CLI" -datadir="$home/$CONF_DIR_NAME" "$@"
+}
+
+# Show only strictly matched Core pruning-evidence warmup progress.
+pruning_evidence_status() {
+    local progress current total percent
+    progress="$(printf '%s\n' "$1" | grep -Eom1 'Verifying pruning evidence: [0-9]+/[0-9]+' || true)"
+    [[ -n "$progress" ]] || return 1
+    current="${progress#Verifying pruning evidence: }"
+    total="${current#*/}"
+    current="${current%%/*}"
+    [[ "$current" =~ ^[0-9]+$ && "$total" =~ ^[0-9]+$ ]] || return 1
+    (( total > 0 )) || return 1
+    percent="$(awk -v a="$current" -v b="$total" 'BEGIN {printf "%.1f", 100*a/b}')"
+    printf '  Pruning evidence: verifying %s/%s (%s%%)\n' "$current" "$total" "$percent"
+    echo '  WARNING: Do not stop/restart this Smartnode or delete block files during evidence verification.'
 }
 
 print_node_status() {
@@ -1863,7 +1894,7 @@ print_node_status() {
     else
         echo "  Smartnode: RPC unavailable"
     fi
-    if response="$(status_rpc "$u" "$home" getblockchaininfo)" &&
+    if response="$(status_rpc "$u" "$home" getblockchaininfo 2>&1)" &&
        jq -e 'type == "object"' >/dev/null 2>&1 <<<"$response"; then
         jq -r --arg configured "$setting" '
           def height: if type == "number" and . >= 0 and floor == . then tostring else "unavailable" end;
@@ -1875,6 +1906,7 @@ print_node_status() {
         echo "  Block height: unavailable"
         printf '  Pruning: unavailable (configured: %s; RPC unavailable)\n' "$setting"
         echo "  IBD: unavailable"
+        if [[ "$(systemctl is-active "yerbasd@$u" 2>/dev/null || true)" == active ]]; then pruning_evidence_status "$response" || true; fi
     fi
 }
 
