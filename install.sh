@@ -1010,7 +1010,10 @@ configure_smartnode_pruning() {
     backup="$(mktemp "$conf.prune-backup.XXXXXXXX")" || { rm -f -- "$tmp"; return 1; }
     cp -p -- "$conf" "$backup" || { rm -f -- "$tmp" "$backup"; return 1; }
     chmod 0600 "$backup" || { rm -f -- "$tmp" "$backup"; return 1; }
-    awk '!/^[[:space:]]*(prune|txindex)[[:space:]]*=/' "$conf" > "$tmp"
+    # Remove the legacy experimental 4.0.1.6 heading when rewriting pruning
+    # settings. Keep unrelated comments, credentials, and configuration intact.
+    awk '!/^[[:space:]]*(prune|txindex)[[:space:]]*=/ &&
+         !/^[[:space:]]*#[[:space:]]*Experimental Yerbas Core 4[.]0[.]1[.]6 pruning[[:space:]]*$/' "$conf" > "$tmp"
     printf 'txindex=0\nprune=%s\n' "$amount" >> "$tmp"
     chown --reference="$conf" "$tmp"
     chmod 0600 "$tmp"
