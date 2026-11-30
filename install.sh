@@ -1759,11 +1759,20 @@ legacy_pin_file() {
     [[ "$RELEASE_TAG" =~ ^v([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)$ ]] || return 1
     [[ "$(printf '%s\n' 4.0.1.7 "${BASH_REMATCH[1]}" | sort -V | head -n1)" == 4.0.1.7 ]] || return 1
     target="${path%/yerbasd}"
-    file="$SYSTEMD_INSTANCE_DIR/yerbasd@$user.service.d/override.conf"
-    [[ -f "$file" && ! -L "$file" && "$(stat -c %u "$file")" == 0 ]] || return 1
+    local trial matches=0 selected=""
     expected="$(printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s/yerbasd -daemon -datadir=/home/%s/.yerbascore\nExecStop=\nExecStop=%s/yerbas-cli -datadir=/home/%s/.yerbascore stop\n' "$target" "$target" "$user" "$target" "$user")"
-    [[ "$(cat "$file")" == "$expected" ]] || return 1
-    printf '%s\n' "$file"
+    trial="$(printf '%s\nTimeoutStartSec=infinity\nTimeoutStopSec=900\nRestart=no' "$expected")"
+    for file in "$SYSTEMD_INSTANCE_DIR/yerbasd@$user.service.d/override.conf" \
+                "$SYSTEMD_INSTANCE_DIR/yerbasd@$user.service.d/90-pruning-trial.conf"; do
+        [[ -f "$file" && ! -L "$file" && "$(stat -c %u "$file")" == 0 ]] || continue
+        if [[ "$(cat "$file")" == "$expected" ]] ||
+           [[ "$file" == */90-pruning-trial.conf && "$(cat "$file")" == "$trial" ]]; then
+            selected="$file"
+            matches=$((matches + 1))
+        fi
+    done
+    [[ "$matches" == 1 ]] || return 1
+    printf '%s\n' "$selected"
 }
 
 service_exec_path() {
@@ -1804,7 +1813,8 @@ migrate_legacy_pins() {
         cp -p -- "$file" "$backup" || return 1
         MIGRATION_FILES+=("$file")
         MIGRATION_BACKUPS+=("$backup")
-        # The exact generated override is redundant with the shared template.
+        # Both recognized legacy formats are redundant with the shared template.
+        # The trial-only timeouts and Restart=no revert to template defaults.
         rm -- "$file" || return 1
         info "Migrated $user legacy Core pin; backup: $backup"
     done
