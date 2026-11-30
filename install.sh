@@ -29,7 +29,7 @@ GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'; CYAN='\033[0;36m'; RE
 YG="$GREEN"; CN="$RESET"
 ARCH=""; UBUNTU_VERSION=""; RELEASE_TAG=""; WALLET_URL=""; BOOTSTRAP_URL=""; BOOTSTRAP_SIZE=0; POWCACHE_URL=""
 USE_BOOTSTRAP=0; USE_POWCACHE=0
-EXISTING_INSTALL=0; ADDITIONAL_USERS=1; RELEASE_CHANGED=0; RUN_NETWORK_UPDATE=0; RUN_WALLET_UPDATE=0; INSTALLED_RELEASE=""
+EXISTING_INSTALL=0; ADDITIONAL_USERS=1; RELEASE_CHANGED=0; RUN_NETWORK_UPDATE=0; RUN_WALLET_UPDATE=0; RUN_STARTUP_UPDATE=0; INSTALLED_RELEASE=""
 CREATED_USERS=()
 CONFIGURED_USERS=()
 EXISTING_USERS=()
@@ -1109,6 +1109,7 @@ maintenance_menu() {
     ADDITIONAL_USERS=0
     RUN_WALLET_UPDATE=0
     RUN_NETWORK_UPDATE=0
+    RUN_STARTUP_UPDATE=0
     echo
     echo "=================================================="
     echo "             Existing Installation"
@@ -1132,6 +1133,7 @@ maintenance_menu() {
     echo "  8) Configure blockchain pruning (experimental)"
     echo "  9) Exit (no changes)"
     echo "  10) Select staged Core release for one Smartnode"
+    echo "  11) Install staggered reboot startup (no node restart)"
     while true; do
         read -r -p "Selection [9]: " choice
         choice="${choice:-9}"
@@ -1157,7 +1159,8 @@ maintenance_menu() {
             8) configure_smartnode_pruning ;;
             9) info "No maintenance changes selected."; break ;;
             10) configure_smartnode_core_release ;;
-            *) echo "Enter 1 through 10." ;;
+            11) RUN_STARTUP_UPDATE=1; break ;;
+            *) echo "Enter 1 through 11." ;;
         esac
     done
 }
@@ -1894,6 +1897,11 @@ main() {
     fi
 
     if (( EXISTING_INSTALL == 1 && ADDITIONAL_USERS == 0 && RUN_WALLET_UPDATE == 0 )); then
+        if (( RUN_STARTUP_UPDATE == 1 )); then
+            install_service_template
+            info "Staggered startup installed for next service start/reboot; running nodes were not restarted."
+            return 0
+        fi
         if (( RUN_NETWORK_UPDATE == 1 )); then info "Network maintenance completed. Existing Smartnode services were left running."; else info "No maintenance changes selected. Existing Smartnode services were left running."; fi
         return 0
     fi
