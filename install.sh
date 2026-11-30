@@ -907,7 +907,7 @@ core_prune_minimum_mib() {
 
 configure_smartnode_pruning() {
     local choice user home data conf amount active tmp backup current i has_history=0 confirmation core_min core_bin core_ver
-    echo "Blockchain pruning — experimental, per Smartnode"
+    echo "Blockchain pruning — per Smartnode"
     echo "Only the selected node may be stopped with confirmation; it restarts after the change if previously running."
     if (( ${#EXISTING_USERS[@]} == 0 )); then info "No Smartnodes found."; return 0; fi
     for i in "${!EXISTING_USERS[@]}"; do
@@ -1156,7 +1156,7 @@ maintenance_menu() {
     echo "  1) Add Smartnode"
     if release_is_older_than_installed; then
         echo "  2) Update Smartnodes (blocked: stable release older than installed)"
-    elif [[ -n "$INSTALLED_RELEASE" && "$INSTALLED_RELEASE" == "$RELEASE_TAG" ]]; then
+    elif [[ -n "$INSTALLED_RELEASE" && "$INSTALLED_RELEASE" == "$RELEASE_TAG" ]] && ! legacy_migration_needed; then
         echo "  2) Update Smartnodes (already current)"
     else
         echo "  2) Update Smartnodes"
@@ -1166,7 +1166,7 @@ maintenance_menu() {
     echo "  5) Edit Smartnode"
     echo "  6) Remove Smartnode"
     echo "  7) Increase swap"
-    echo "  8) Configure blockchain pruning (experimental)"
+    echo "  8) Configure blockchain pruning"
     echo "  9) Exit (no changes)"
     while true; do
         read -r -p "Selection [9]: " choice
@@ -1178,7 +1178,7 @@ maintenance_menu() {
                     warn "Refusing to downgrade installed $INSTALLED_RELEASE to older stable $RELEASE_TAG."
                     continue
                 fi
-                if [[ -n "$INSTALLED_RELEASE" && "$INSTALLED_RELEASE" == "$RELEASE_TAG" ]]; then
+                if [[ -n "$INSTALLED_RELEASE" && "$INSTALLED_RELEASE" == "$RELEASE_TAG" ]] && ! legacy_migration_needed; then
                     info "Yerbas wallet is already current ($RELEASE_TAG). No update needed."
                     continue
                 fi
@@ -1252,7 +1252,7 @@ installed_wallet_release() {
 
 prompt_wallet_update_if_needed() {
     INSTALLED_RELEASE="$(installed_wallet_release || true)"
-    if [[ -n "$INSTALLED_RELEASE" && "$INSTALLED_RELEASE" == "$RELEASE_TAG" ]]; then
+    if [[ -n "$INSTALLED_RELEASE" && "$INSTALLED_RELEASE" == "$RELEASE_TAG" ]] && ! legacy_migration_needed; then
         info "Yerbas wallet is already current ($RELEASE_TAG). Skipping update prompt."
         RUN_WALLET_UPDATE=0
     else
@@ -1751,6 +1751,69 @@ configure_multiple_users() {
 
 start_nodes() { local user failed=0; for user in "$@"; do [[ -n "$user" ]] || continue; info "Starting Smartnode service for $user..."; if ! systemctl start "yerbasd@$user"; then warn "$user service failed to start. Check: journalctl -u yerbasd@$user"; failed=1; fi; done; return "$failed"; }
 
+# Only migrate exact installer-generated legacy pruning overrides. Unknown
+# administrator overrides remain a hard refusal, even inside releases/.
+legacy_pin_file() {
+    local user="$1" path="$2" target file expected
+    [[ "$path" =~ ^/opt/yerbas/releases/v4[.]0[.]1[.]6-[a-f0-9]+-prune-trial/yerbasd$ ]] || return 1
+    [[ "$RELEASE_TAG" =~ ^v([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)$ ]] || return 1
+    [[ "$(printf '%s\n' 4.0.1.7 "${BASH_REMATCH[1]}" | sort -V | head -n1)" == 4.0.1.7 ]] || return 1
+    target="${path%/yerbasd}"
+    file="$SYSTEMD_INSTANCE_DIR/yerbasd@$user.service.d/override.conf"
+    [[ -f "$file" && ! -L "$file" && "$(stat -c %u "$file")" == 0 ]] || return 1
+    expected="$(printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s/yerbasd -daemon -datadir=/home/%s/.yerbascore\nExecStop=\nExecStop=%s/yerbas-cli -datadir=/home/%s/.yerbascore stop\n' "$target" "$target" "$user" "$target" "$user")"
+    [[ "$(cat "$file")" == "$expected" ]] || return 1
+    printf '%s\n' "$file"
+}
+
+service_exec_path() {
+    local output
+    output="$(systemctl show "yerbasd@$1.service" -p ExecStart --value)" || return 1
+    [[ "$output" =~ path=([^;[:space:]}]+) ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+legacy_migration_needed() {
+    local user path
+    for user in "${EXISTING_USERS[@]}"; do
+        path="$(service_exec_path "$user")" || continue
+        if legacy_pin_file "$user" "$path" >/dev/null; then return 0; fi
+    done
+    return 1
+}
+
+MIGRATION_FILES=()
+MIGRATION_BACKUPS=()
+
+restore_legacy_pins() {
+    local i failed=0
+    for i in "${!MIGRATION_FILES[@]}"; do
+        cp -p -- "${MIGRATION_BACKUPS[i]}" "${MIGRATION_FILES[i]}" || failed=1
+    done
+    systemctl daemon-reload || failed=1
+    return "$failed"
+}
+
+migrate_legacy_pins() {
+    local user path file backup
+    for user in "$@"; do
+        path="$(service_exec_path "$user")" || return 1
+        [[ "$path" == "$CURRENT_LINK/$DAEMON" ]] && continue
+        file="$(legacy_pin_file "$user" "$path")" || return 1
+        backup="$(mktemp "$file.migration-backup.XXXXXXXX")" || return 1
+        cp -p -- "$file" "$backup" || return 1
+        MIGRATION_FILES+=("$file")
+        MIGRATION_BACKUPS+=("$backup")
+        # The exact generated override is redundant with the shared template.
+        rm -- "$file" || return 1
+        info "Migrated $user legacy Core pin; backup: $backup"
+    done
+    systemctl daemon-reload || return 1
+    for user in "$@"; do
+        [[ "$(service_exec_path "$user")" == "$CURRENT_LINK/$DAEMON" ]] || return 1
+    done
+}
+
 # Refuse shared updates if an instance has an independently pinned executable.
 # Never remove or replace administrator systemd overrides automatically.
 verify_shared_release_service_paths() {
@@ -1764,7 +1827,7 @@ verify_shared_release_service_paths() {
         if [[ "$output" =~ $exec_regex ]]; then
             path="${BASH_REMATCH[1]}"
         fi
-        if [[ "$path" != "/opt/yerbas/current/yerbasd" ]]; then
+        if [[ "$path" != "/opt/yerbas/current/yerbasd" ]] && ! legacy_pin_file "$user" "$path" >/dev/null; then
             warn "$unit has an independently selected Core executable: ${path:-unavailable}"
             warn "Inspect: systemctl cat $unit"
             blocked=1
@@ -1783,18 +1846,20 @@ rolling_restart_nodes() {
     for user in "$@"; do
         [[ -n "$user" ]] || continue
         info "Rolling restart: restarting Smartnode service for $user..."
-        if ! systemctl restart "yerbasd@$user"; then warn "$user service failed to restart. Check: journalctl -u yerbasd@$user"; failed=1; continue; fi
+        if ! systemctl restart "yerbasd@$user"; then warn "$user service failed to restart. Check: journalctl -u yerbasd@$user"; return 1; fi
         attempt=0
         until systemctl is-active --quiet "yerbasd@$user"; do attempt=$((attempt + 1)); if (( attempt >= max_attempts )); then warn "$user service did not become active after rolling restart. Check: journalctl -u yerbasd@$user"; failed=1; break; fi; sleep 2; done
         if systemctl is-active --quiet "yerbasd@$user"; then
             if ! binary="$(node_core_binary "$user")" ||
-               ! version="$(node_core_version "$binary")" || [[ "$version" != "$expected" ]]; then
+               ! version="$(node_core_version "$binary")" || [[ "$version" != "$expected" ]] ||
+               [[ "$(readlink -f "/proc/$(systemctl show "yerbasd@$user.service" -p MainPID --value)/exe")" != "$binary" ]]; then
                 warn "$user daemon executable version mismatch: expected $expected, found ${version:-unavailable}."
                 failed=1
             else
                 info "$user rolling restart complete; service active on Core $version."
             fi
         fi
+        (( failed == 0 )) || return 1
     done
     return "$failed"
 }
@@ -2058,6 +2123,8 @@ main() {
         if [[ -n "$installed_release" && "$installed_release" != "$RELEASE_TAG" ]]; then RELEASE_CHANGED=1; info "Yerbas release change detected: $installed_release -> $RELEASE_TAG."; info "Existing Smartnodes will be rolling-restarted one at a time."; else RELEASE_CHANGED=0; info "Yerbas release is unchanged at $RELEASE_TAG."; info "Existing Smartnodes will remain running."; fi
     fi
 
+    if (( EXISTING_INSTALL == 1 && RUN_WALLET_UPDATE == 1 )) && legacy_migration_needed; then RELEASE_CHANGED=1; fi
+
     if (( EXISTING_INSTALL == 1 && RELEASE_CHANGED == 1 && RUN_WALLET_UPDATE == 0 )); then
         warn "Adding Smartnodes requires switching the shared Yerbas binaries from ${installed_release:-unknown} to $RELEASE_TAG."
         if ! prompt_yes_no "Allow this wallet update and rolling restart of existing Smartnodes?" "N"; then
@@ -2081,7 +2148,16 @@ main() {
         verify_smartnodes "${CONFIGURED_USERS[@]}"
     else
         if (( RELEASE_CHANGED == 1 )); then
-            if ! rolling_restart_nodes "${EXISTING_USERS[@]}"; then if rollback_release; then rolling_restart_nodes "${EXISTING_USERS[@]}" || true; fi; die "One or more existing Smartnodes failed during the rolling release update; rollback attempted."; fi
+            if ! migrate_legacy_pins "${EXISTING_USERS[@]}" || ! rolling_restart_nodes "${EXISTING_USERS[@]}"; then
+                restore_legacy_pins || warn "Override restoration failed; inspect migration backups."
+                if rollback_release; then
+                    local rollback_user
+                    for rollback_user in "${EXISTING_USERS[@]}"; do
+                        systemctl restart "yerbasd@$rollback_user" || warn "Rollback restart failed for $rollback_user."
+                    done
+                fi
+                die "Core migration or rolling update failed; rollback attempted."
+            fi
         else
             info "Leaving existing Smartnode services running without restart."
         fi
