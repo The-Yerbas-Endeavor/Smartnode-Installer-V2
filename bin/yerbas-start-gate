@@ -24,7 +24,7 @@ now="$(date +%s)"
 last=0
 if [[ -r "$state_dir/last-admitted" ]]; then
     read -r last < "$state_dir/last-admitted" || last=0
-    valid_number "$last" || last=0
+    [[ "$last" =~ ^[0-9]{1,12}$ ]] || last=0
 fi
 # Ignore clock changes/backwards jumps and an implausible future timestamp.
 if (( last > 0 && now >= last && now-last < interval )); then
