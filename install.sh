@@ -1775,14 +1775,23 @@ verify_shared_release_service_paths() {
     return 0
 }
 rolling_restart_nodes() {
-    local user attempt failed=0 max_attempts=60
+    local user attempt failed=0 max_attempts=60 binary version expected
+    expected="${RELEASE_TAG#v}"
     for user in "$@"; do
         [[ -n "$user" ]] || continue
         info "Rolling restart: restarting Smartnode service for $user..."
         if ! systemctl restart "yerbasd@$user"; then warn "$user service failed to restart. Check: journalctl -u yerbasd@$user"; failed=1; continue; fi
         attempt=0
         until systemctl is-active --quiet "yerbasd@$user"; do attempt=$((attempt + 1)); if (( attempt >= max_attempts )); then warn "$user service did not become active after rolling restart. Check: journalctl -u yerbasd@$user"; failed=1; break; fi; sleep 2; done
-        if systemctl is-active --quiet "yerbasd@$user"; then info "$user rolling restart complete; service is active."; fi
+        if systemctl is-active --quiet "yerbasd@$user"; then
+            if ! binary="$(node_core_binary "$user")" ||
+               ! version="$(node_core_version "$binary")" || [[ "$version" != "$expected" ]]; then
+                warn "$user daemon executable version mismatch: expected $expected, found ${version:-unavailable}."
+                failed=1
+            else
+                info "$user rolling restart complete; service active on Core $version."
+            fi
+        fi
     done
     return "$failed"
 }
