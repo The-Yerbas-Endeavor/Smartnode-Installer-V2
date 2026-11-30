@@ -1560,7 +1560,19 @@ install_bootstrap_for_user() {
     (( USE_BOOTSTRAP == 1 )) || return 0
     [[ -n "$BOOTSTRAP_URL" ]] || die "Latest bootstrap release has no bootstrap.zip asset."
     local user="$1" data="$2"
-    local part="$data/.bootstrap.zip.part" extract="$data/.bootstrap-install.$$"
+    local part="$data/.bootstrap.zip.part" extract="$data/.bootstrap-install-staging" pending_dir
+    pending_dir="$(resume_node_dir "$user")"
+    if [[ -f "$pending_dir/options" ]]; then
+        [[ ! -f "$pending_dir/bootstrap-complete" ]] || return 0
+        if [[ -f "$pending_dir/bootstrap-copy" ]]; then
+            [[ -d "$extract" ]] || die "Missing retained bootstrap staging for $user; manual inspection required."
+            rsync -a "$extract"/ "$data"/
+            chown -R "$user:$user" "$data"
+            resume_write "$pending_dir/bootstrap-complete" yes
+            return 0
+        fi
+        prune_history_present "$data" && die "Existing blockchain data for $user; refusing bootstrap replacement."
+    fi
     local available_bytes required_bytes actual_bytes extracted_bytes safety_bytes=$((1024 * 1024 * 1024))
     available_bytes="$(df -PB1 "$data" | awk 'NR == 2 {print $4}')"
     [[ "$available_bytes" =~ ^[0-9]+$ ]] || die "Unable to determine available disk space for bootstrap download for $user."
@@ -1577,6 +1589,13 @@ install_bootstrap_for_user() {
     info "Extracting bootstrap directly for $user..."
     if ! unzip -q "$part" -d "$extract"; then rm -f "$part"; rm -rf "$extract"; die "Bootstrap extraction failed for $user."; fi
     if [[ -d "$extract/bootstrap" ]]; then shopt -s dotglob nullglob; mv "$extract/bootstrap"/* "$extract"/ 2>/dev/null || true; shopt -u dotglob nullglob; rmdir "$extract/bootstrap" 2>/dev/null || true; fi
+    if [[ -f "$pending_dir/options" ]]; then
+        resume_write "$pending_dir/bootstrap-copy" yes
+        rsync -a "$extract"/ "$data"/
+        chown -R "$user:$user" "$data"
+        resume_write "$pending_dir/bootstrap-complete" yes
+        return 0
+    fi
     rm -rf "$data/assets" "$data/blocks" "$data/chainstate" "$data/evodb" "$data/llmq"
     rsync -a --remove-source-files "$extract"/ "$data"/
     find "$extract" -depth -type d -empty -delete 2>/dev/null || true
@@ -1654,8 +1673,74 @@ prompt_new_smartnode_pruning() {
     done
 }
 
+# Persist only non-secret installation choices. Never source journal data.
+resume_dir() { printf '%s/pending-nodes\n' "$STATE_DIR"; }
+resume_write() {
+    local file="$1" value="$2" tmp
+    tmp="$(mktemp "$file.tmp.XXXXXXXX")" || return 1
+    printf '%s\n' "$value" > "$tmp" && chmod 0600 "$tmp" && mv -f -- "$tmp" "$file" || { rm -f -- "$tmp"; return 1; }
+}
+resume_node_dir() { printf '%s/%s\n' "$(resume_dir)" "$1"; }
+resume_record_node() {
+    local user="$1" dir
+    valid_username "$user" || return 1
+    dir="$(resume_node_dir "$user")"
+    install -d -m 0700 "$dir"
+    resume_write "$dir/options" "$RELEASE_TAG $USE_BOOTSTRAP $USE_POWCACHE"
+}
+resume_pending_nodes() {
+    local dir user tag bootstrap powcache extra
+    local -a pending=()
+    for dir in "$(resume_dir)"/*; do
+        [[ -d "$dir" && -f "$dir/options" ]] || continue
+        user="${dir##*/}"
+        valid_username "$user" || die "Invalid pending node journal."
+        pending+=("$user")
+    done
+    (( ${#pending[@]} > 0 )) || return 1
+    info "Interrupted Smartnode installation detected: ${pending[*]}"
+    if ! prompt_yes_no "Resume pending Smartnode installation(s)?" "Y"; then
+        info "Pending installation preserved. Exiting without changes."
+        return 0
+    fi
+    resolve_wallet_release
+    resolve_bootstrap_release
+    for user in "${pending[@]}"; do
+        dir="$(resume_node_dir "$user")"
+        read -r tag bootstrap powcache extra < "$dir/options"
+        [[ "$tag" == "$RELEASE_TAG" && "$tag" == "$(installed_wallet_release)" &&
+           "$bootstrap" =~ ^[01]$ && "$powcache" =~ ^[01]$ && -z "$extra" ]] ||
+            die "Pending installation release or options differ; refusing automatic resume."
+        USE_BOOTSTRAP="$bootstrap"; USE_POWCACHE="$powcache"
+        ensure_user "$user" || die "Pending user setup failed."
+        configure_user_node "$user" || die "Pending node configuration failed."
+        start_nodes "$user" || die "Pending Smartnode start failed."
+        verify_services "$user" || die "Pending Smartnode service verification failed."
+        rm -f -- "$dir/options" "$dir/configured" "$dir/prepared" "$dir/bootstrap-copy" "$dir/bootstrap-complete"
+        rmdir "$dir" || true
+        verify_smartnodes "$user"
+    done
+    return 0
+}
+
+finish_pending_node() {
+    local user="$1" data="$2" pending_dir="$3"
+    if (( USE_POWCACHE == 1 )); then
+        if [[ ! -s "$CACHE_DIR/powcache.dat" ]]; then [[ -n "$POWCACHE_URL" ]] || die "Latest bootstrap release has no powcache.dat."; curl -fL --retry 3 "$POWCACHE_URL" -o "$CACHE_DIR/powcache.dat"; fi
+        install -m 0644 -o "$user" -g "$user" "$CACHE_DIR/powcache.dat" "$data/powcache.dat"
+    fi
+    install_bootstrap_for_user "$user" "$data"
+    if [[ -f "$pending_dir/options" ]]; then
+        resume_write "$pending_dir/configured" yes
+        rm -f -- "$data/.bootstrap.zip.part"
+        rm -rf -- "$data/.bootstrap-install-staging"
+    fi
+
+}
+
 configure_user_node() {
-    local user="$1" home data p2p rpc ip endpoint bls rpcuser rpcpass v ch preview
+    local user="$1" home data p2p rpc ip endpoint bls rpcuser rpcpass v ch preview pending_dir config_tmp
+    pending_dir="$(resume_node_dir "$user")"
     home="$(getent passwd "$user" | cut -d: -f6)"; data="$home/$CONF_DIR_NAME"
     install -d -m 0700 -o "$user" -g "$user" "$data"
     if [[ -f "$data/$CONF_FILE" ]]; then
@@ -1665,6 +1750,17 @@ configure_user_node() {
         existing_p2p="$(sed -n 's/^port=//p' "$data/$CONF_FILE" | head -n1)"
         [[ -n "$existing_p2p" ]] && ufw allow "$existing_p2p/tcp"
         systemctl enable "yerbasd@$user"
+        if [[ -f "$pending_dir/options" ]]; then
+            if [[ ! -f "$pending_dir/prepared" ]]; then
+                # A pre-existing configuration without our checkpoint is not safe
+                # to bootstrap automatically. Preserve it for operator inspection.
+                die "Pending node $user has an unverified existing configuration; refusing bootstrap."
+            fi
+            if [[ ! -f "$pending_dir/configured" ]]; then
+                finish_pending_node "$user" "$data" "$pending_dir"
+            fi
+            NEW_NODE_USERS+=("$user")
+        fi
         CONFIGURED_USERS+=("$user")
         return
     fi
@@ -1688,7 +1784,8 @@ configure_user_node() {
     prompt_new_smartnode_pruning "$user"
     rpcuser="yerbas_${user}"; rpcpass="$(openssl rand -hex 32)"
     umask 077
-    cat >"$data/$CONF_FILE" <<EOF_CONF
+    config_tmp="$(mktemp "$data/.yerbas-config.XXXXXXXX")"
+    cat >"$config_tmp" <<EOF_CONF
 rpcallowip=127.0.0.1
 listen=1
 server=1
@@ -1698,17 +1795,15 @@ rpcpassword=$rpcpass
 rpcport=$rpc
 port=$p2p
 EOF_CONF
-    if [[ -n "$ip" ]]; then endpoint="$(format_external_endpoint "$ip" "$p2p")"; echo "bind=$(format_bind_address "$ip")" >>"$data/$CONF_FILE"; echo "externalip=$endpoint" >>"$data/$CONF_FILE"; fi
-    if [[ -n "$bls" ]]; then echo "smartnodeblsprivkey=$bls" >>"$data/$CONF_FILE"; fi
+    if [[ -n "$ip" ]]; then endpoint="$(format_external_endpoint "$ip" "$p2p")"; echo "bind=$(format_bind_address "$ip")" >>"$config_tmp"; echo "externalip=$endpoint" >>"$config_tmp"; fi
+    if [[ -n "$bls" ]]; then echo "smartnodeblsprivkey=$bls" >>"$config_tmp"; fi
     if [[ -n "${NEW_NODE_PRUNE_TARGET:-}" ]]; then
-        printf 'txindex=0\nprune=%s\n' "$NEW_NODE_PRUNE_TARGET" >> "$data/$CONF_FILE"
+        printf 'txindex=0\nprune=%s\n' "$NEW_NODE_PRUNE_TARGET" >> "$config_tmp"
     fi
-    chown "$user:$user" "$data/$CONF_FILE"; chmod 0600 "$data/$CONF_FILE"
-    if (( USE_POWCACHE == 1 )); then
-        if [[ ! -s "$CACHE_DIR/powcache.dat" ]]; then [[ -n "$POWCACHE_URL" ]] || die "Latest bootstrap release has no powcache.dat."; curl -fL --retry 3 "$POWCACHE_URL" -o "$CACHE_DIR/powcache.dat"; fi
-        install -m 0644 -o "$user" -g "$user" "$CACHE_DIR/powcache.dat" "$data/powcache.dat"
-    fi
-    install_bootstrap_for_user "$user" "$data"
+    chown "$user:$user" "$config_tmp"; chmod 0600 "$config_tmp"
+    if [[ -f "$pending_dir/options" ]]; then resume_write "$pending_dir/prepared" yes; fi
+    mv -f -- "$config_tmp" "$data/$CONF_FILE"
+    finish_pending_node "$user" "$data" "$pending_dir"
     grep -qxF "$user" "$USERS_FILE" || echo "$user" >> "$USERS_FILE"
     ufw allow "$p2p/tcp"
     systemctl enable "yerbasd@$user"
@@ -1746,6 +1841,11 @@ configure_multiple_users() {
     else
         prompt_yes_no "Download and install the latest PoW cache?" "Y" && USE_POWCACHE=1
     fi
+    for user in "${users_to_configure[@]}"; do
+        local home
+        home="$(getent passwd "$user" | cut -d: -f6)"
+        if [[ ! -f "$home/$CONF_DIR_NAME/$CONF_FILE" ]]; then resume_record_node "$user"; fi
+    done
     for user in "${users_to_configure[@]}"; do configure_user_node "$user"; done
 }
 
@@ -2091,10 +2191,16 @@ main() {
     local installed_release=""
     require_root
     initialize_paths
+    exec 8>"$STATE_DIR/installer.lock"
+    flock -n 8 || die "Another Yerbas installer is running."
     install_boot_status_reporting
     if [[ ! -f "$NETWORK_RESUME_FLAG" && ! -f "$LEGACY_IPV6_RESUME_FLAG" ]]; then : > "$LOG_FILE"; fi
     banner
     detect_platform
+    if compgen -G "$(resume_dir)/*/options" >/dev/null; then
+        resume_pending_nodes
+        return
+    fi
     detect_existing_install
 
     # Apply boot pacing automatically on existing installations, even when
@@ -2185,6 +2291,14 @@ main() {
             info "No Smartnode service restarts were required."
         fi
     fi
+    local pending_user pending_path
+    for pending_user in "${CONFIGURED_USERS[@]}"; do
+        pending_path="$(resume_node_dir "$pending_user")"
+        if [[ -f "$pending_path/configured" ]] && systemctl is-active --quiet "yerbasd@$pending_user"; then
+            rm -f -- "$pending_path/options" "$pending_path/configured" "$pending_path/prepared" "$pending_path/bootstrap-copy" "$pending_path/bootstrap-complete"
+            rmdir "$pending_path" || true
+        fi
+    done
     summary
     # Show every configured node, including nodes just added during this run.
     display_smartnode_statuses "${CONFIGURED_USERS[@]}"
