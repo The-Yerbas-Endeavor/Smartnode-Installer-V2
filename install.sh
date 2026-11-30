@@ -883,26 +883,14 @@ node_core_version() {
     local binary="$1" version
     version="$("$binary" --version 2>/dev/null | head -n1)" || return 1
     [[ "$version" =~ version[[:space:]]v?([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)($|[-+]) ]] || return 1
-    printf '%s\\n' "${BASH_REMATCH[1]}"
+    printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
-# Only versions with the verified pruning migration are eligible.
-# Compare parsed four-part versions numerically instead of requiring an exact
-# version so subsequent maintenance releases remain supported.
+# Require an unambiguous, verified four-part Core version no older than 4.0.1.6.
 core_supports_pruning() {
-    local version="$1" major minor patch build
-    [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
-    major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}"
-    patch="${BASH_REMATCH[3]}" build="${BASH_REMATCH[4]}"
-    [[ "$major" =~ ^(0|[1-9][0-9]*)$ && "$minor" =~ ^(0|[1-9][0-9]*)$ &&
-       "$patch" =~ ^(0|[1-9][0-9]*)$ && "$build" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
-    if (( 10#$major > 4 )); then return 0; fi
-    if (( 10#$major < 4 )); then return 1; fi
-    if (( 10#$minor > 0 )); then return 0; fi
-    if (( 10#$minor < 0 )); then return 1; fi
-    if (( 10#$patch > 1 )); then return 0; fi
-    if (( 10#$patch < 1 )); then return 1; fi
-    (( 10#$build >= 6 ))
+    local version="$1"
+    [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$ ]] || return 1
+    [[ "$(printf '%s\n' 4.0.1.6 "$version" | LC_ALL=C sort -V | head -n1)" == 4.0.1.6 ]]
 }
 
 # Read the minimum from the selected daemon, not a possibly older shared release.
