@@ -61,7 +61,7 @@ configured_prune() {
 status_rpc() {
     local user="$1" home="$2"
     shift 2
-    timeout 8 sudo -n -u "$user" "$CLI" -datadir="$home/$CONF_DIR_NAME" "$@" 2>/dev/null
+    timeout 8 sudo -n -u "$user" "$CLI" -datadir="$home/$CONF_DIR_NAME" "$@"
 }
 
 # Show only strictly matched Core pruning-evidence warmup progress.
