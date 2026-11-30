@@ -91,6 +91,11 @@ YERBAS_START_MIN_AVAILABLE_MIB=128
 YERBAS_START_MEMORY_WAIT_SEC=180
 ```
 
+To deploy only this startup protection to an existing server without a wallet
+update, rerun the installer and select **11) Install staggered reboot startup**.
+The installer updates the systemd template and reloads systemd without restarting
+any running Smartnode.
+
 Changes affect subsequent service starts; no daemon is restarted just
 to install the gate. The temporary admission state is in
 `/run/yerbas-startup` and resets on reboot. Inspect startup with
