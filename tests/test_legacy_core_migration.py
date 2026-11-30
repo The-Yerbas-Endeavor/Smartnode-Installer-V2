@@ -16,18 +16,18 @@ LOG_FILE="$TEST_DIR/log"
 SYSTEMD_INSTANCE_DIR="$TEST_DIR/systemd"
 RELEASE_TAG=v4.0.1.7
 EXISTING_USERS=(mrx ip1)
-target=/opt/yerbas/releases/v4.0.1.6-d793955-prune-trial
-file="$SYSTEMD_INSTANCE_DIR/yerbasd@mrx.service.d/override.conf"
-mkdir -p "$(dirname "$file")"
-printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s/yerbasd -daemon -datadir=/home/mrx/.yerbascore\nExecStop=\nExecStop=%s/yerbas-cli -datadir=/home/mrx/.yerbascore stop\n' "$target" "$target" "$target" > "$file"
-cp "$file" "$TEST_DIR/original"
+fixture_release=/opt/yerbas/releases/v4.0.1.6-d793955-prune-trial
+fixture_override="$SYSTEMD_INSTANCE_DIR/yerbasd@mrx.service.d/override.conf"
+mkdir -p "$(dirname "$fixture_override")"
+printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s/yerbasd -daemon -datadir=/home/mrx/.yerbascore\nExecStop=\nExecStop=%s/yerbas-cli -datadir=/home/mrx/.yerbascore stop\n' "$fixture_release" "$fixture_release" "$fixture_release" > "$fixture_override"
+cp "$fixture_override" "$TEST_DIR/original"
 stat() { if [[ "$1" == -c && "$2" == %u ]]; then echo 0; else command stat "$@"; fi; }
 systemctl() {
     case "$1" in
         daemon-reload) return 0 ;;
         show)
-            if [[ "$2" == yerbasd@mrx.service && -f "$file" ]]; then
-                printf '{ path=%s/yerbasd ; }\n' "$target"
+            if [[ "$2" == yerbasd@mrx.service && -f "$fixture_override" ]]; then
+                printf '{ path=%s/yerbasd ; }\n' "$fixture_release"
             else
                 printf '{ path=/opt/yerbas/current/yerbasd ; }\n'
             fi ;;
@@ -46,21 +46,21 @@ systemctl() {
 legacy_migration_needed
 verify_shared_release_service_paths mrx ip1
 migrate_legacy_pins mrx ip1
-[[ ! -e "$file" ]]
+[[ ! -e "$fixture_override" ]]
 cmp "$TEST_DIR/original" "${MIGRATION_BACKUPS[0]}"
 ! legacy_migration_needed
 migrate_legacy_pins mrx ip1
 [[ "${#MIGRATION_FILES[@]}" == 1 ]]
 restore_legacy_pins
-cmp "$file" "$TEST_DIR/original"
+cmp "$fixture_override" "$TEST_DIR/original"
 ''')
 
     def test_custom_override_refused(self):
         self.run_case(r'''
-printf 'Environment=EXAMPLE=1\n' >> "$file"
+printf 'Environment=EXAMPLE=1\n' >> "$fixture_override"
 ! verify_shared_release_service_paths mrx ip1
 ! migrate_legacy_pins mrx ip1
-grep -q EXAMPLE "$file"
+grep -q EXAMPLE "$fixture_override"
 ''')
 
     def test_old_target_refused(self):
@@ -68,7 +68,7 @@ grep -q EXAMPLE "$file"
 RELEASE_TAG=v4.0.1.6
 ! legacy_migration_needed
 ! verify_shared_release_service_paths mrx ip1
-cmp "$file" "$TEST_DIR/original"
+cmp "$fixture_override" "$TEST_DIR/original"
 ''')
 
     def test_current_wallet_can_select_migration(self):
