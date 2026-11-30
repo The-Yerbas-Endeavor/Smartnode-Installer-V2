@@ -1748,6 +1748,31 @@ configure_multiple_users() {
 
 start_nodes() { local user failed=0; for user in "$@"; do [[ -n "$user" ]] || continue; info "Starting Smartnode service for $user..."; if ! systemctl start "yerbasd@$user"; then warn "$user service failed to start. Check: journalctl -u yerbasd@$user"; failed=1; fi; done; return "$failed"; }
 
+# Refuse shared updates if an instance has an independently pinned executable.
+# Never remove or replace administrator systemd overrides automatically.
+verify_shared_release_service_paths() {
+    local user unit output path blocked=0
+    for user in "$@"; do
+        [[ -n "$user" ]] || continue
+        unit="yerbasd@$user.service"
+        output="$(systemctl show "$unit" -p ExecStart --value 2>/dev/null)" || output=""
+        path=""
+        if [[ "$output" =~ path=([^;[:space:]}]+) ]]; then
+            path="${BASH_REMATCH[1]}"
+        fi
+        if [[ "$path" != "/opt/yerbas/current/yerbasd" ]]; then
+            warn "$unit has an independently selected Core executable: ${path:-unavailable}"
+            warn "Inspect: systemctl cat $unit"
+            blocked=1
+        fi
+    done
+    if (( blocked )); then
+        warn "Wallet update refused: systemd pins would prevent an all-node Core upgrade."
+        warn "Review the overrides, explicitly migrate them to the shared Core, and retry."
+        return 1
+    fi
+    return 0
+}
 rolling_restart_nodes() {
     local user attempt failed=0 max_attempts=60
     for user in "$@"; do
@@ -2027,6 +2052,10 @@ main() {
             return 0
         fi
         RUN_WALLET_UPDATE=1
+    fi
+
+    if (( EXISTING_INSTALL == 1 && RELEASE_CHANGED == 1 )); then
+        verify_shared_release_service_paths "${EXISTING_USERS[@]}" || return 1
     fi
 
     install_shared_release
