@@ -1748,15 +1748,50 @@ configure_multiple_users() {
 
 start_nodes() { local user failed=0; for user in "$@"; do [[ -n "$user" ]] || continue; info "Starting Smartnode service for $user..."; if ! systemctl start "yerbasd@$user"; then warn "$user service failed to start. Check: journalctl -u yerbasd@$user"; failed=1; fi; done; return "$failed"; }
 
+# Refuse shared updates if an instance has an independently pinned executable.
+# Never remove or replace administrator systemd overrides automatically.
+verify_shared_release_service_paths() {
+    local user unit output path blocked=0
+    local exec_regex='path=([^;[:space:]}]+)'
+    for user in "$@"; do
+        [[ -n "$user" ]] || continue
+        unit="yerbasd@$user.service"
+        output="$(systemctl show "$unit" -p ExecStart --value 2>/dev/null)" || output=""
+        path=""
+        if [[ "$output" =~ $exec_regex ]]; then
+            path="${BASH_REMATCH[1]}"
+        fi
+        if [[ "$path" != "/opt/yerbas/current/yerbasd" ]]; then
+            warn "$unit has an independently selected Core executable: ${path:-unavailable}"
+            warn "Inspect: systemctl cat $unit"
+            blocked=1
+        fi
+    done
+    if (( blocked )); then
+        warn "Wallet update refused: systemd pins would prevent an all-node Core upgrade."
+        warn "Review the overrides, explicitly migrate them to the shared Core, and retry."
+        return 1
+    fi
+    return 0
+}
 rolling_restart_nodes() {
-    local user attempt failed=0 max_attempts=60
+    local user attempt failed=0 max_attempts=60 binary version expected
+    expected="${RELEASE_TAG#v}"
     for user in "$@"; do
         [[ -n "$user" ]] || continue
         info "Rolling restart: restarting Smartnode service for $user..."
         if ! systemctl restart "yerbasd@$user"; then warn "$user service failed to restart. Check: journalctl -u yerbasd@$user"; failed=1; continue; fi
         attempt=0
         until systemctl is-active --quiet "yerbasd@$user"; do attempt=$((attempt + 1)); if (( attempt >= max_attempts )); then warn "$user service did not become active after rolling restart. Check: journalctl -u yerbasd@$user"; failed=1; break; fi; sleep 2; done
-        if systemctl is-active --quiet "yerbasd@$user"; then info "$user rolling restart complete; service is active."; fi
+        if systemctl is-active --quiet "yerbasd@$user"; then
+            if ! binary="$(node_core_binary "$user")" ||
+               ! version="$(node_core_version "$binary")" || [[ "$version" != "$expected" ]]; then
+                warn "$user daemon executable version mismatch: expected $expected, found ${version:-unavailable}."
+                failed=1
+            else
+                info "$user rolling restart complete; service active on Core $version."
+            fi
+        fi
     done
     return "$failed"
 }
@@ -2027,6 +2062,10 @@ main() {
             return 0
         fi
         RUN_WALLET_UPDATE=1
+    fi
+
+    if (( EXISTING_INSTALL == 1 && RELEASE_CHANGED == 1 )); then
+        verify_shared_release_service_paths "${EXISTING_USERS[@]}" || return 1
     fi
 
     install_shared_release

@@ -44,5 +44,37 @@ class ReleaseDowngradeTests(unittest.TestCase):
         self.assertIn("blocked: stable release older than installed", out)
 
 
+    def test_shared_core_update_allows_template_execstart(self):
+        self.run_case(r'''
+systemctl() {
+  [[ "$1" == show ]] || return 1
+  printf '{ path=/opt/yerbas/current/yerbasd ; argv[]=/opt/yerbas/current/yerbasd -daemon ; }\n'
+}
+verify_shared_release_service_paths ip1 ip2
+''')
+
+    def test_shared_core_update_blocks_pinned_4016(self):
+        out = self.run_case(r'''
+systemctl() {
+  [[ "$1" == show ]] || return 1
+  if [[ "$2" == yerbasd@ip1.service ]]; then
+    printf '{ path=/opt/yerbas/releases/v4.0.1.6/yerbasd ; argv[]=/opt/yerbas/releases/v4.0.1.6/yerbasd ; }\n'
+  else
+    printf '{ path=/opt/yerbas/current/yerbasd ; argv[]=/opt/yerbas/current/yerbasd ; }\n'
+  fi
+}
+! verify_shared_release_service_paths ip1 ip2
+''')
+        self.assertIn("yerbasd@ip1.service", out)
+        self.assertIn("Wallet update refused", out)
+
+    def test_shared_core_update_blocks_unresolved_service(self):
+        out = self.run_case(r'''
+systemctl() { return 1; }
+! verify_shared_release_service_paths ip1
+''')
+        self.assertIn("unavailable", out)
+
+
 if __name__ == "__main__":
     unittest.main()
