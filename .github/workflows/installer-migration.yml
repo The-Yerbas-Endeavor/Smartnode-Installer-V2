@@ -1,0 +1,29 @@
+name: Installer migration CI
+on:
+  push:
+    branches: [main, 'fix/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y shellcheck jq
+      - name: Validate installer
+        run: |
+          bash -n install.sh
+          shellcheck --severity=warning install.sh
+      - name: Migration regression tests
+        run: python3 -m unittest discover -s tests -p test_legacy_core_migration.py -v
+      - name: Full regression suite
+        run: python3 -m unittest discover -s tests -v
