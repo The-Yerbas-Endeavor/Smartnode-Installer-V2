@@ -70,6 +70,17 @@ grep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 ''')
         self.assertIn('Configured txindex=0 and prune=256', result.stdout)
 
+    def test_core_4017_instance_can_configure_pruning(self):
+        result = self.run_case(r'''
+NODE_CORE_VERSION=4.0.1.7
+prompt_yes_no() { return 0; }
+configure_smartnode_pruning <<< "$(printf '1\\n256')"
+grep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+grep -qx 'txindex=0' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
+''')
+        self.assertIn('Configured txindex=0 and prune=256', result.stdout)
+
     def test_older_instance_rejected_with_newer_shared_release(self):
         result = self.run_case(r'''
 INSTALLED_RELEASE=4.0.1.6
