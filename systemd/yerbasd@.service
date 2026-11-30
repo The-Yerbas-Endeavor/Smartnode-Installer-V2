@@ -9,15 +9,15 @@ Type=forking
 User=%i
 Group=%i
 WorkingDirectory=/opt/yerbas/current
-# Serialize concurrent Yerbas instance starts and give each one a 30-second startup window.
-# The '+' prefix runs only this pre-start command as root so all instances can share the /run lock.
-ExecStartPre=+/usr/bin/flock -x /run/yerbas-start.lock /bin/sleep 30
+# Shared admission gate staggers starts (including restarts) and checks free RAM.
+EnvironmentFile=-/etc/default/yerbas-startup
+ExecStartPre=+/usr/local/sbin/yerbas-start-gate %i
 ExecStart=/opt/yerbas/current/yerbasd -daemon -datadir=/home/%i/.yerbascore
 ExecStop=/opt/yerbas/current/yerbas-cli -datadir=/home/%i/.yerbascore stop
 Restart=on-failure
 RestartSec=10
 # Allow enough time for multiple Smartnodes queued behind the 30-second startup lock.
-TimeoutStartSec=900
+TimeoutStartSec=1500
 TimeoutStopSec=180
 LimitNOFILE=65536
 PrivateTmp=true

@@ -71,6 +71,33 @@ sudo systemctl restart yerbasd@USER
 sudo journalctl -u yerbasd@USER -f
 ```
 
+## Resource-aware, staggered Smartnode startup after reboot
+
+Each enabled `yerbasd@USER.service` starts through a small shared systemd
+startup gate. The first Smartnode starts immediately when resources permit.
+Other Smartnodes are admitted **at least 90 seconds apart**, rather than
+launching their memory-heavy block-index loads together. The gate also
+delays startup when `MemAvailable` is under **128 MiB**, for up to an
+additional **180 seconds per node**. The delay is bounded: if memory
+does not improve, it logs a warning and allows the start rather than
+leaving Smartnodes permanently offline. Systemd still handles normal
+service retries, and the same spacing applies to those retries.
+
+Administrators can edit `/etc/default/yerbas-startup`:
+
+```ini
+YERBAS_START_INTERVAL_SEC=90
+YERBAS_START_MIN_AVAILABLE_MIB=128
+YERBAS_START_MEMORY_WAIT_SEC=180
+```
+
+Changes affect subsequent service starts; no daemon is restarted just
+to install the gate. The temporary admission state is in
+`/run/yerbas-startup` and resets on reboot. Inspect startup with
+`journalctl -b -u 'yerbasd@*.service'`. Every node retains its existing
+identity and `yerbas.conf`. A server with insufficient RAM may still
+need more RAM or swap; pacing cannot guarantee successful synchronization.
+
 ## Smartnode status after reboot
 
 The installer registers a read-only systemd timer that creates a status report about **3 minutes after each server boot**. It reports all registered Smartnodes (service active/enabled state, Smartnode readiness when RPC is available, and block height), without restarting or modifying any nodes. A slow-to-start Smartnode may initially show `RPC unavailable or still loading`.
