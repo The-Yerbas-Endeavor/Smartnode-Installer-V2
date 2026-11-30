@@ -48,6 +48,22 @@ class StartupGateTests(unittest.TestCase):
             self.assertIn("admitted beta", second.stdout)
             self.assertTrue((Path(td) / "last-admitted").is_file())
 
+    def test_standalone_installer_embeds_identical_gate(self):
+        # Running a downloaded install.sh without its bin/ siblings must not
+        # cause missing-startup-gate errors on existing installations.
+        marker = "cat >/usr/local/sbin/yerbas-start-gate <<'YERBAS_START_GATE_SCRIPT'\\n"
+        self.assertIn(marker, INSTALLER)
+        embedded = INSTALLER.split(marker, 1)[1].split(
+            "\\nYERBAS_START_GATE_SCRIPT\\n", 1)[0] + "\\n"
+        self.assertEqual(embedded, GATE.read_text())
+        self.assertNotIn('die "Missing required Yerbas startup gate script."', INSTALLER)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "embedded-gate"
+            path.write_text(embedded)
+            result = subprocess.run(["bash", "-n", str(path)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_invalid_configuration_rejected_without_state(self):
         with tempfile.TemporaryDirectory() as td:
             env = dict(os.environ,
