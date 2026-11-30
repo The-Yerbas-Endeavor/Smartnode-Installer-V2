@@ -1,0 +1,82 @@
+"""Regression tests for migration of installer-generated pruning pins."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class LegacyMigrationTests(unittest.TestCase):
+    def run_case(self, body):
+        with tempfile.TemporaryDirectory() as td:
+            script = r'''
+source "$REPO/install.sh"
+LOG_FILE="$TEST_DIR/log"
+SYSTEMD_INSTANCE_DIR="$TEST_DIR/systemd"
+RELEASE_TAG=v4.0.1.7
+EXISTING_USERS=(mrx ip1)
+target=/opt/yerbas/releases/v4.0.1.6-d793955-prune-trial
+file="$SYSTEMD_INSTANCE_DIR/yerbasd@mrx.service.d/override.conf"
+mkdir -p "$(dirname "$file")"
+printf '[Service]\nWorkingDirectory=%s\nExecStart=\nExecStart=%s/yerbasd -daemon -datadir=/home/mrx/.yerbascore\nExecStop=\nExecStop=%s/yerbas-cli -datadir=/home/mrx/.yerbascore stop\n' "$target" "$target" "$target" > "$file"
+cp "$file" "$TEST_DIR/original"
+stat() { if [[ "$1" == -c && "$2" == %u ]]; then echo 0; else command stat "$@"; fi; }
+systemctl() {
+    case "$1" in
+        daemon-reload) return 0 ;;
+        show)
+            if [[ "$2" == yerbasd@mrx.service && -f "$file" ]]; then
+                printf '{ path=%s/yerbasd ; }\n' "$target"
+            else
+                printf '{ path=/opt/yerbas/current/yerbasd ; }\n'
+            fi ;;
+        *) return 1 ;;
+    esac
+}
+'''
+            result = subprocess.run(
+                ["bash", "-c", script + body], cwd=ROOT,
+                env={**os.environ, "REPO": str(ROOT), "TEST_DIR": td},
+                capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_migration_backup_restore_and_idempotence(self):
+        self.run_case(r'''
+legacy_migration_needed
+verify_shared_release_service_paths mrx ip1
+migrate_legacy_pins mrx ip1
+[[ ! -e "$file" ]]
+cmp "$TEST_DIR/original" "${MIGRATION_BACKUPS[0]}"
+! legacy_migration_needed
+migrate_legacy_pins mrx ip1
+[[ "${#MIGRATION_FILES[@]}" == 1 ]]
+restore_legacy_pins
+cmp "$file" "$TEST_DIR/original"
+''')
+
+    def test_custom_override_refused(self):
+        self.run_case(r'''
+printf 'Environment=EXAMPLE=1\n' >> "$file"
+! verify_shared_release_service_paths mrx ip1
+! migrate_legacy_pins mrx ip1
+grep -q EXAMPLE "$file"
+''')
+
+    def test_old_target_refused(self):
+        self.run_case(r'''
+RELEASE_TAG=v4.0.1.6
+! legacy_migration_needed
+! verify_shared_release_service_paths mrx ip1
+cmp "$file" "$TEST_DIR/original"
+''')
+
+    def test_current_wallet_can_select_migration(self):
+        self.run_case(r'''
+INSTALLED_RELEASE=v4.0.1.7
+maintenance_menu <<< '2'
+[[ "$RUN_WALLET_UPDATE" == 1 ]]
+''')
+
+if __name__ == "__main__":
+    unittest.main()
