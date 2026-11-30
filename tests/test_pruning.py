@@ -61,7 +61,13 @@ grep -qx 'prune=0' "$TEST_DIR/bob/.yerbascore/yerbas.conf"
         self.assertIn('Configured txindex=0 and prune=256', result.stdout)
 
     def test_4017_instance_can_enable_pruning(self):
-        result = self.run_case(r'''\nINSTALLED_RELEASE=4.0.1.7\nNODE_CORE_VERSION=4.0.1.7\nprompt_yes_no() { return 0; }\nconfigure_smartnode_pruning <<< "$(printf '1\\n256')"\ngrep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"\n''')
+        result = self.run_case(r'''
+INSTALLED_RELEASE=4.0.1.7
+NODE_CORE_VERSION=4.0.1.7
+prompt_yes_no() { return 0; }
+configure_smartnode_pruning <<< "$(printf '1\n256')"
+grep -qx 'prune=256' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
+''')
         self.assertIn('Configured txindex=0 and prune=256', result.stdout)
 
     def test_older_instance_rejected_with_newer_shared_release(self):
@@ -71,7 +77,7 @@ NODE_CORE_VERSION=4.0.1.4
 configure_smartnode_pruning <<< '1'
 grep -qx 'prune=0' "$TEST_DIR/alice/.yerbascore/yerbas.conf"
 ''')
-        self.assertIn('requires a verified 4.0.1.6 build', result.stdout)
+        self.assertIn('requires verified Core 4.0.1.6 or newer', result.stdout)
 
     def test_missing_instance_binary_fails_closed(self):
         result = self.run_case(r'''
