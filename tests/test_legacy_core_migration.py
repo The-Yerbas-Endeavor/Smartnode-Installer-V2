@@ -55,6 +55,32 @@ restore_legacy_pins
 cmp "$fixture_override" "$TEST_DIR/original"
 ''')
 
+    def test_production_pruning_trial_override(self):
+        self.run_case(r'''
+mv "$fixture_override" "$(dirname "$fixture_override")/90-pruning-trial.conf"
+fixture_override="$(dirname "$fixture_override")/90-pruning-trial.conf"
+printf 'TimeoutStartSec=infinity\nTimeoutStopSec=900\nRestart=no\n' >> "$fixture_override"
+cp "$fixture_override" "$TEST_DIR/original"
+legacy_migration_needed
+verify_shared_release_service_paths mrx ip1
+migrate_legacy_pins mrx ip1
+[[ ! -e "$fixture_override" ]]
+cmp "$TEST_DIR/original" "${MIGRATION_BACKUPS[0]}"
+! legacy_migration_needed
+restore_legacy_pins
+cmp "$fixture_override" "$TEST_DIR/original"
+''')
+
+    def test_trial_with_unrelated_settings_refused(self):
+        self.run_case(r'''
+mv "$fixture_override" "$(dirname "$fixture_override")/90-pruning-trial.conf"
+fixture_override="$(dirname "$fixture_override")/90-pruning-trial.conf"
+printf 'TimeoutStartSec=infinity\nTimeoutStopSec=900\nRestart=no\nEnvironment=EXAMPLE=1\n' >> "$fixture_override"
+! verify_shared_release_service_paths mrx ip1
+! migrate_legacy_pins mrx ip1
+grep -q EXAMPLE "$fixture_override"
+''')
+
     def test_custom_override_refused(self):
         self.run_case(r'''
 printf 'Environment=EXAMPLE=1\n' >> "$fixture_override"
