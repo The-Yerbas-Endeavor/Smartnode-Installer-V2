@@ -19,8 +19,17 @@ class StartupGateTests(unittest.TestCase):
         self.assertIn("EnvironmentFile=-/etc/default/yerbas-startup", TEMPLATE)
         self.assertIn("TimeoutStartSec=1500", TEMPLATE)
         self.assertIn("install -m 0755", INSTALLER)
-        self.assertIn("11) RUN_STARTUP_UPDATE=1; break", INSTALLER)
         self.assertIn('install_service_template', INSTALLER)
+        menu = INSTALLER.split("maintenance_menu() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn('echo "  9) Exit (no changes)"', menu)
+        self.assertIn('read -r -p "Selection [9]: "', menu)
+        self.assertNotIn("Select staged Core release", menu)
+        self.assertNotIn("Install staggered reboot startup", menu)
+        self.assertNotIn("RUN_STARTUP_UPDATE", INSTALLER)
+        main = INSTALLER.split("main() {", 1)[1]
+        self.assertIn('if (( EXISTING_INSTALL == 1 )); then\n        install_service_template', main)
+        self.assertLess(main.index('install_service_template'),
+                        main.index('maintenance_menu'))
 
     def test_first_admission_and_second_admission_share_timestamp(self):
         with tempfile.TemporaryDirectory() as td:

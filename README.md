@@ -91,10 +91,10 @@ YERBAS_START_MIN_AVAILABLE_MIB=128
 YERBAS_START_MEMORY_WAIT_SEC=180
 ```
 
-To deploy only this startup protection to an existing server without a wallet
-update, rerun the installer and select **11) Install staggered reboot startup**.
-The installer updates the systemd template and reloads systemd without restarting
-any running Smartnode.
+The installer automatically deploys this startup protection on existing servers
+when rerun, including when the operator selects Exit without making wallet or
+Smartnode changes. It refreshes the systemd template and reloads systemd without
+restarting any running Smartnode. No separate menu option is required.
 
 Changes affect subsequent service starts; no daemon is restarted just
 to install the gate. The temporary admission state is in
@@ -137,7 +137,6 @@ Existing `yerbas.conf`, BLS keys, wallets, and blockchain data are preserved. Wh
 7) Increase swap
 8) Configure blockchain pruning (experimental)
 9) Exit (no changes)
-10) Select staged Core release for one Smartnode
 ```
 
 Choose one operation; pressing Enter defaults to exit without changes. Option 4 displays every existing Smartnode user's systemd service status (active/enabled), its RPC Smartnode state, and block height when available. It is read-only, handles unavailable RPC or stopped services, and returns to the menu without changing nodes. The installer also prints this status report automatically after a successful fresh installation, wallet update, or new-node addition, including newly created nodes. If the installed wallet release is already current, option 2 is marked `already current` and cannot initiate an update. If a wallet update is selected, shared binaries are changed and existing services rolling-restarted one at a time. Adding a new user can also require changing the shared wallet binaries; in that case the installer asks for explicit consent before touching existing nodes.
@@ -163,7 +162,10 @@ GitHub may continue to list `v4.0.1.4` as the latest stable release while a serv
 
 ### Per-Smartnode Core release selection (staged releases)
 
-Select **10) Select staged Core release for one Smartnode** to assign one existing Smartnode to a compatible executable already installed under `/opt/yerbas/releases`. The installer verifies the current instance executable and staged release, refuses downgrades, and requires an exact `SWITCH USERNAME` confirmation before stopping only the selected service. It writes a per-instance systemd override and leaves the selected node **stopped** for inspection and manual startup. It does not alter the shared `/opt/yerbas/current` symlink or other Smartnodes. An existing `override.conf` (such as a hand-configured test instance) will **not** be overwritten. This menu does not download or authenticate a new release artifact: verify the origin and integrity of staged binaries separately. Inspect `systemctl cat yerbasd@USERNAME.service` before starting the node.
+Advanced per-node Core selection remains an internal maintenance capability rather
+than a general installer menu choice. Existing per-instance systemd overrides are
+preserved. Inspect `systemctl cat yerbasd@USERNAME.service` before changing
+or restarting any individually pinned Smartnode.
 
 ### Pruning prompts during Smartnode setup and updates
 
