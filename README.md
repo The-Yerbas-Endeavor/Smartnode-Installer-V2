@@ -150,6 +150,10 @@ The editor validates the requested field, makes a permission-restricted backup o
 
 When changing an external IP, make sure it is provisioned on the server and matches the registered ProTx service endpoint. A configuration change alone cannot modify the on-chain ProTx registration.
 
+### Pruning-evidence verification status
+
+When Core reports RPC warmup `-28` with `Verifying pruning evidence: N/T`, both the installer status menu and `yerbas-node-manager status` show a percentage and an explicit **do not interrupt, restart, or delete block files** warning. Other RPC failures remain ordinary unavailable status. This is read-only status reporting, not proof that the Smartnode is ready.
+
 ### Pruning in the installer status menu
 
 Menu option 4 displays a concise **Pruning** status line for each Smartnode, plus the global `prune` configuration separately from the running daemon's `getblockchaininfo` response. It shows block height, pruning mode, prune height, and initial-block-download state. The file setting may differ from the runtime state until restart, or because of network-specific settings or command-line overrides. Missing or malformed RPC data is reported as unavailable.
